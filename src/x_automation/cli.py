@@ -7,8 +7,12 @@ from pathlib import Path
 import sys
 
 from .errors import PublishError
+from .commands import is_write, run as run_new
 from .service import accept_ui, login, publish, reconcile, verify_public_post
 from .state import State, account_name, request_id, result
+
+
+NEW_COMMANDS = {"feed", "search", "thread", "dm", "reply", "post-text", "capabilities", "backend", "api-credentials"}
 
 
 class VersionRequested(Exception):
@@ -39,7 +43,7 @@ def timeout_seconds(value):
 
 
 def parser():
-    root = Parser(prog="x-publish", description="Publish one local video through persistent Camoufox.")
+    root = Parser(prog="x-publish", description="Publish video, read the feed, search, threads and direct messages, and reply or send, through persistent Camoufox or the X API.")
     root.add_argument("--version", action="store_true")
     commands = root.add_subparsers(dest="command", required=True)
     common = Parser(add_help=False)
@@ -76,6 +80,44 @@ def parser():
     rec.add_argument("--confirm-request-video", action="store_true")
     guest = commands.add_parser("verify-public", parents=[common, runtime])
     guest.add_argument("--request-id", required=True)
+    net = Parser(add_help=False)
+    net.add_argument("--backend", choices=["browser", "api"], help="Override the account's backend for this call.")
+    net.add_argument("--timeout-seconds", type=timeout_seconds, default=600)
+    net.add_argument("--headed", action="store_true", help="Show the browser window (default is headless).")
+    paging = Parser(add_help=False)
+    paging.add_argument("--limit", type=int, help="Items to return, 1-100 (default 20).")
+    paging.add_argument("--cursor", help="Next-page token from a previous call (api backend).")
+    message = Parser(add_help=False)
+    message.add_argument("--request-id", required=True)
+    message.add_argument("--dry-run", action="store_true", help="Check everything up to the send and stop.")
+    body = message.add_mutually_exclusive_group(required=True)
+    body.add_argument("--text-file")
+    body.add_argument("--text")
+    feed = commands.add_parser("feed", parents=[common, net, paging])
+    feed.add_argument("--following", action="store_true", help="Following timeline instead of For you.")
+    find = commands.add_parser("search", parents=[common, net, paging])
+    find.add_argument("--query", required=True)
+    find.add_argument("--latest", action="store_true")
+    thread = commands.add_parser("thread", parents=[common, net, paging])
+    thread.add_argument("--post", required=True, help="Post URL or numeric id.")
+    dm = commands.add_parser("dm")
+    dm_actions = dm.add_subparsers(dest="action", required=True)
+    dm_actions.add_parser("list", parents=[common, net, paging])
+    dm_read = dm_actions.add_parser("read", parents=[common, net, paging])
+    dm_read.add_argument("--conversation", required=True)
+    dm_send = dm_actions.add_parser("send", parents=[common, net, message])
+    dm_send.add_argument("--to", required=True, help="Username or numeric user id.")
+    reply = commands.add_parser("reply", parents=[common, net, message])
+    reply.add_argument("--post", required=True, help="Post URL or numeric id.")
+    commands.add_parser("post-text", parents=[common, net, message])
+    commands.add_parser("capabilities", parents=[common, net])
+    backend = commands.add_parser("backend")
+    backend_actions = backend.add_subparsers(dest="action", required=True)
+    backend_actions.add_parser("get", parents=[common])
+    backend_set = backend_actions.add_parser("set", parents=[common])
+    backend_set.add_argument("name", choices=["browser", "api"])
+    creds = commands.add_parser("api-credentials", parents=[common])
+    creds.add_argument("--handle", help="X username; binds the account when it is not bound yet (API-only use).")
     accounts = commands.add_parser("accounts")
     actions = accounts.add_subparsers(dest="action", required=True)
     listing = actions.add_parser("list")
@@ -86,9 +128,9 @@ def parser():
 def failure(args, error, raw):
     payload = {"platform": "x", "status": "failed", "error": error.json()}
     command = args.command if args else (raw[0] if raw else None)
-    if command in {"publish", "status", "reconcile", "verify-public"}:
+    if command in {"publish", "status", "reconcile", "verify-public", "reply", "post-text"} or (command == "dm" and getattr(args, "action", None) == "send"):
         payload.update({"account": getattr(args, "account", None), "request_id": getattr(args, "request_id", None), "post_url": None})
-    elif command in {"login", "accept-ui"}:
+    elif command in {"login", "accept-ui", "feed", "search", "thread", "dm", "capabilities", "backend", "api-credentials"}:
         payload["account"] = getattr(args, "account", None)
     return payload
 
@@ -120,6 +162,8 @@ def main(argv=None):
                         row["status"] = "uncertain"
                         row["error"] = json.dumps({"code": "INTERRUPTED_SUBMISSION", "message": "Submission was interrupted; inspect this post manually."})
                     payload, code = result(row), 0
+                elif args.command in NEW_COMMANDS:
+                    payload, code = asyncio.run(run_new(state, args))
                 else:
                     handler = {"login": login, "publish": publish, "reconcile": reconcile, "accept-ui": accept_ui, "verify-public": verify_public_post}[args.command]
                     payload, code = asyncio.run(handler(state, args))
@@ -135,7 +179,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         error = PublishError("INTERRUPTED", "Command interrupted; read status before trying to publish again.", 3)
         payload, code = failure(args, error, raw), 3
-        if args and state and args.command == "publish":
+        if args and state and (args.command == "publish" or is_write(args)):
             try:
                 row = state.get(args.account, args.request_id)
                 if row and row["status"] in {"submitting", "uncertain"}:
