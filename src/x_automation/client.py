@@ -2,8 +2,9 @@
 
 from .backends import make_backend
 from .errors import PublishError
-from .models import SCHEMA, limit_value, post_id, handle_value
+from .models import SCHEMA, limit_value, post_id, recipient
 from .state import State
+from .writes import write
 
 
 class XClient:
@@ -43,6 +44,15 @@ class XClient:
         if not (conversation or "").strip():
             raise PublishError("INVALID_ARGUMENTS", "Conversation id must be nonempty.")
         return self._read(await self.backend.dm_read(conversation=conversation.strip(), limit=limit_value(limit), cursor=cursor))
+
+    async def reply(self, request_id: str, post: str, text: str, dry_run: bool = False):
+        return await write(self.state, self.account, request_id, "reply", {"post": post_id(post)}, text, self.backend, self.backend_name, dry_run)
+
+    async def dm_send(self, request_id: str, to: str, text: str, dry_run: bool = False):
+        return await write(self.state, self.account, request_id, "dm", {"to": list(recipient(to))}, text, self.backend, self.backend_name, dry_run)
+
+    async def post_text(self, request_id: str, text: str, dry_run: bool = False):
+        return await write(self.state, self.account, request_id, "text", {}, text, self.backend, self.backend_name, dry_run)
 
     def capabilities(self) -> dict:
         return {"platform": "x", "schema": SCHEMA, "account": self.account, "backend": self.backend_name,

@@ -76,8 +76,8 @@ class State:
             db.close()
 
     @contextmanager
-    def lock(self, account: str):
-        path = private_dir(self.root / "accounts" / account_name(account)) / "profile.lock"
+    def lock(self, account: str, name: str = "profile.lock"):
+        path = private_dir(self.root / "accounts" / account_name(account)) / name
         fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             try:
