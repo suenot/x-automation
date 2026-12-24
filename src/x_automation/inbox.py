@@ -116,7 +116,6 @@ class X(Client):
         self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
         await self._goto(CHAT)
         await self._ready()
-        await self._wait(page_.ROW, page_.EMPTY, seconds=10)  # the list is there before its conversations are decrypted
         cookie = next((c["value"] for c in await self.context.cookies(ORIGIN) if c["name"] == "twid"), "")
         owner = re.search(r"u=(\d+)", unquote(cookie))
         if not owner:
@@ -135,6 +134,7 @@ class X(Client):
         error = blocked(self.page.url)
         if error:
             raise error
+        await self._ready()  # a conversation left open would mark its new messages as read
         return json.dumps([[r["id"], r["last"] and r["last"]["id"], r["unread"]] for r in await self._rows()])
 
     async def conversations(self, limit=PAGE) -> list[dict]:
@@ -154,8 +154,8 @@ class X(Client):
         """Newest first."""
         size, found, deadline = page_size(limit), {}, time.monotonic() + READING
         before_time(before)
-        await self._enter(conversation)
         try:
+            await self._enter(conversation)
             await self._settled()
             while True:
                 for raw in await self._messages():
@@ -168,8 +168,8 @@ class X(Client):
 
     async def send(self, conversation: str, text: str, before_send) -> dict | None:
         """Enter the text and click Send once. Without before_send everything but the click is checked."""
-        await self._enter(conversation)
         try:
+            await self._enter(conversation)
             return await self._send(conversation, text, before_send)
         finally:
             await self._leave()
@@ -262,6 +262,7 @@ class X(Client):
             await self._goto(CHAT)
         if not await self._wait(page_.LIST, page_.EMPTY):
             raise InboxError("PAGE_CHANGED", "X's chat page did not load its conversations.", 3)
+        await self._wait(page_.ROW, page_.EMPTY, seconds=10)  # the list is there before its conversations are decrypted
 
     def _same(self, conversation):
         if self._at() != f"/i/chat/{conversation}":
@@ -286,9 +287,10 @@ class X(Client):
             raise InboxError("CONVERSATION_NOT_FOUND", "X did not open this conversation.", 3)
 
     async def _leave(self):
-        """An open conversation marks every new message as read. The next use repairs a failure here."""
+        """An open conversation marks every new message as read. The next look repairs a failure here."""
         try:
-            await self.page.go_back(wait_until="domcontentloaded", timeout=10_000)
+            if self._at() != "/i/chat":
+                await self.page.go_back(wait_until="domcontentloaded", timeout=10_000)
             await self._ready()
         except Exception:
             pass

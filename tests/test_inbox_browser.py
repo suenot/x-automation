@@ -11,6 +11,7 @@ from inbox_automation import InboxError
 from inbox_automation.browser import browser_session
 
 from x_automation.inbox import CHAT, X, signed_in
+from x_automation.inbox_page import FIELD
 from xchat_page import FIRST, HTML, ME
 
 pytestmark = pytest.mark.skipif(not os.environ.get("X_AUTOMATION_BROWSER_TESTS"), reason="needs the browser")
@@ -71,6 +72,25 @@ async def test_read_and_send_in_the_real_browser(tmp_path):
         older = await client.messages(ANN, 30, before=newest[-1]["id"])
         assert [m["text"] for m in older] == [f"line {n}" for n in range(54, 24, -1)]
         assert [m["text"] for m in await client.messages(ANN, 100, before=f"{FIRST + 2000}.m2")] == ["line 1", "line 0"]
+
+        # An open conversation marks what comes as read, so one that could not be left is left at the next look.
+        leave, wait = client._leave, client._wait
+
+        async def stay():
+            pass
+
+        async def never(*selectors, seconds=None):
+            return None if FIELD in selectors else await wait(*selectors, seconds=seconds)
+
+        client._leave = stay
+        assert await client.messages(ANN, 1) and client.page.url != CHAT
+        client._leave = leave
+        assert await client.shown() and client.page.url == CHAT
+        # One that opened but did not show itself in time is left too.
+        client._wait = never
+        assert await failure(client.messages(ANN)) == ("CONVERSATION_NOT_FOUND", 3) and client.page.url == CHAT
+        assert await failure(client.send(ANN, "x", None)) == ("CONVERSATION_NOT_FOUND", 3) and client.page.url == CHAT
+        client._wait = wait
 
         assert await client.send(ANN, "dry", None) is None and sent == []
         boundary, text = [], "Привет, Ann\n\nsecond line \U0001f334"
