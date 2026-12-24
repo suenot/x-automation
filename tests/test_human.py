@@ -98,7 +98,7 @@ def test_a_person_types_what_they_know_and_pastes_what_they_composed():
 
 def test_clipboard_round_trip_and_restore():
     tools = human.clipboard_tools()
-    if not tools or not shutil.which(tools[0][0]) or (sys.platform.startswith("linux") and not os.environ.get("WAYLAND_DISPLAY")):
+    if not tools or not all(shutil.which(tool[0]) for tool in tools) or (sys.platform.startswith("linux") and not os.environ.get("WAYLAND_DISPLAY")):
         pytest.skip("no clipboard here; enter_text falls back to typing")
     before = human.read_clipboard()
     assert human.write_clipboard("caribbean awesome probe")
