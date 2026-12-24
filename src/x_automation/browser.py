@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 from urllib.parse import urlparse
-from playwright.async_api import expect
+from playwright.async_api import TimeoutError as PlaywrightTimeout, expect
 
 from . import human
 from .errors import PublishError
@@ -80,6 +80,20 @@ async def composer_text(editor):
             return children.map(block => block.textContent).join('\n');
         return element.innerText;
     }""")
+
+
+async def close_suggestions(page, editor, text):
+    """X offers completions for a trailing hashtag or mention, and their list can cover Post.
+
+    Escape closes the list. Without a list Escape asks whether to discard the post, so it is pressed only for one.
+    """
+    if not re.search(r"(?:^|\s)[#@]\w+$", text):
+        return
+    try:
+        await page.locator('[role="listbox"]').first.wait_for(state="visible", timeout=2000)
+    except PlaywrightTimeout:
+        return
+    await editor.press("Escape")
 
 
 async def current_identity(context):
@@ -206,8 +220,7 @@ class XComposer:
                                read_back=lambda: composer_text(editor))
         # Tab accepts/opens X's trailing hashtag suggestion popover, whose empty
         # backdrop can cover Post. Cancel completion and blur without Tab.
-        if re.search(r"(?:^|\s)[#@][\w]+$", caption):
-            await editor.press("Escape")
+        await close_suggestions(self.page, editor, caption)
         await editor.evaluate('element => element.blur()')
         if await composer_text(editor) != caption:
             raise PublishError("CAPTION_MISMATCH", "Composer text differs from the validated caption before upload.", 3)

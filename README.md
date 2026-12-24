@@ -5,10 +5,10 @@ It drives X's own web page in [Camoufox](https://github.com/daijro/camoufox), so
 
 | Command | What it does |
 |---|---|
-| `x-automation` | Direct messages: list conversations, read, send, and a local HTTP service with new-message events |
-| `x-publish` | Posts: home feed, search, a post with its replies, replying, text posts and publishing videos |
+| `x-automation` | Direct messages and posts: list conversations, read, send, publish, and a local HTTP service with new-message events |
+| `x-publish` | Home feed, search, a post with its replies, replying, text posts, and videos published step by step with their own journal |
 
-> **Know the risk.** X's rules restrict automated access. X may ask for a verification, limit the account or suspend it. Use this only for your own account and at a human pace. It is not a tool for mass outreach: an account sends at most 40 direct messages and 30 replies or text posts a day unless you change that.
+> **Know the risk.** X's rules restrict automated access. X may ask for a verification, limit the account or suspend it. Use this only for your own account and at a human pace. It is not a tool for mass outreach: an account sends at most 40 direct messages, publishes at most 5 posts through `x-automation` and writes 30 replies or text posts through `x-publish` a day unless you change that.
 
 ## Install
 
@@ -22,9 +22,9 @@ uv run python -m camoufox fetch
 uv run x-automation --version
 ```
 
-Publishing videos also needs `ffmpeg`: `ffprobe` inspects the file.
+Publishing videos also needs `ffmpeg`: `ffprobe` inspects the file. Without it `x-automation` leaves the check to X.
 
-Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.3.4 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
+Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.4.0 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
 
 The two commands keep separate browser profiles, so sign in once for each one you use.
 
@@ -64,6 +64,17 @@ A `--request-id` names one message. Once the message has left, repeating the com
 
 **Reading messages marks the conversation as read**, because X does that when a conversation is opened. Listing conversations and waiting for new messages open nothing and mark nothing.
 
+### Posts
+
+```sh
+uv run x-automation publish --account main --request-id post-1 --text "Good morning" --dry-run
+uv run x-automation publish --account main --request-id post-1 --text "Good morning" --media photo.jpg
+```
+
+A post is public at once. It holds a text, one to four photos (JPEG, PNG or WebP, up to 5 MB each) or one MP4 video (H.264, up to 140 seconds and 512 MB). X decides how long the text may be: 280 characters, or more with a subscription; the command fails before the click when X does not accept it.
+
+The same rules apply as for messages: one click for each `--request-id`, and a request whose outcome is unknown (exit code 4) is never sent again. When X answers the click with a clear no, for example for a repeated text, nothing was published and the request may be tried again. `--dry-run` fills in X's composer, uploads the files and stops before the click.
+
 ### Local service
 
 ```sh
@@ -83,6 +94,10 @@ The service keeps one headless browser open per account and listens on 127.0.0.1
 | `GET /accounts/{account}/conversations?limit=20` | `{conversations: [...]}`, latest first |
 | `GET /accounts/{account}/conversations/{id}/messages?limit=20&before=MESSAGE_ID` | `{messages: [...]}`, newest first |
 | `POST /accounts/{account}/conversations/{id}/messages` | Body `{text, request_id}`; answers `{status, message, error}` |
+| `GET /publishing` | What a post may hold: `{publishing: {kinds, max_text, audiences, ai_label, daily_posts}}` |
+| `POST /accounts/{account}/posts` | `multipart/form-data` with `request_id`, `text` and files in `media`: `202` with the post while it is being published |
+| `GET /accounts/{account}/posts?limit=20` | `{posts: [...]}`, latest first |
+| `GET /accounts/{account}/posts/{request_id}` | `{request_id, status, kind, text, audience, url, error, updated_at}` |
 | `GET /events?after=CURSOR&wait=25` | Waits for new messages: `{events: [{account, conversation, message}], cursor, reset}`. `reset: true` means events may have been missed, so read the conversations again |
 
 Errors are `{error: {code, message}}`. New messages are noticed by looking at the open page, which X updates itself, so waiting costs no extra requests.
@@ -95,13 +110,16 @@ Errors are `{error: {code, message}}`. New messages are noticed by looking at th
 |---|---|---|
 | `X_AUTOMATION_STATE_DIR` | `~/.local/state/x-automation` | Browser profiles and the send journal, readable only by you |
 | `X_AUTOMATION_DAILY_SENDS` | `40` | Messages an account may send in 24 hours |
+| `X_AUTOMATION_DAILY_POSTS` | `5` | Posts an account may publish in 24 hours |
 | `X_AUTOMATION_TOKEN` | | Secret for `serve` |
 
-The journal keeps a digest of each message, not its text.
+The journal keeps a digest of each message, not its text. Of a post it keeps the text, because it is public; the uploaded files are removed after the publish.
 
 ### Limits
 
 Reading and sending were so far checked in the real browser against an invented page built like X's chat, not yet with a live chat.
+
+Posts were checked on the live site up to the Post button: a short text, several lines, one photo, two photos and a video. The click itself was checked against an invented page only.
 
 Text messages in existing conversations. Attachments are listed by kind and name; they are not downloaded or sent. Accept a message request on X before answering it. A message X cannot decrypt in this browser is shown as an attachment that says so.
 
@@ -201,11 +219,11 @@ A URL already bound to a request cannot be replaced. Reconciliation does not pro
 
 ```sh
 uv run pytest -q
-X_AUTOMATION_BROWSER_TESTS=1 uv run pytest -q tests/test_inbox_browser.py   # messages, in the real browser against an invented page
+X_AUTOMATION_BROWSER_TESTS=1 uv run pytest -q tests/test_inbox_browser.py tests/test_posting_browser.py   # messages and posts, in the real browser against invented pages
 go test ./...
 ```
 
-The sign-in window, send journal, HTTP service and command line of `x-automation` come from [inbox-automation](https://github.com/suenot/inbox-automation), the core shared with the packages of other networks. This repository holds what is X's own: `inbox.py` (the client) and `inbox_page.py` (the scripts that read the page).
+The sign-in window, send journal, HTTP service and command line of `x-automation` come from [inbox-automation](https://github.com/suenot/inbox-automation), the core shared with the packages of other networks. This repository holds what is X's own: `inbox.py` (messages), `inbox_page.py` (the scripts that read the chat page) and `posting.py` (posts).
 
 ### What was verified for publishing
 

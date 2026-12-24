@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- Posts in `x-automation`: a text, one to four photos or a video, from the command line (`publish`, also with `--dry-run`) and through the local service (`GET /publishing`, `POST` and `GET /accounts/{account}/posts`). One click for each request ID; a request whose outcome is unknown is never sent again. At most 5 posts a day unless `X_AUTOMATION_DAILY_POSTS` says otherwise.
+
+### Fixed
+
+- `x-publish` pressed Escape after every caption that ends with a hashtag or a mention. When X showed no suggestions, as after a pasted caption, that opened X's "Save post?" question instead, and the publication failed before the click. Escape is now pressed only when the list of suggestions is open.
+
+### Changed
+
+- The shared core is inbox-automation 0.4.0.
+
 ## [0.2.3] - 2026-12-25
 
 ### Fixed
