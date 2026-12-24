@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-24
+
+### Fixed
+
+- A conversation that opened but did not load in time stayed open in the watched window, and X marks every new message in an open conversation as read. It is now left in every case, and each look for news first makes sure that the list stands open.
+- After a full page load the client did not wait for the rows of the list and loaded the page again to open a conversation. It waits for them now.
+- From inbox-automation 0.3.3: more than 20 conversations with news at one look are all reported, deleting a recent conversation no longer reports an old one as new, and a journal that fails after the send ends with `SUBMISSION_UNCERTAIN` and exit code 4 instead of 3.
+- The README names `xvfb`, which Linux needs.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed
