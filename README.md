@@ -1,22 +1,132 @@
 # x-automation
 
-Reusable X video publisher through persistent Camoufox, with the same account, metadata and request journal contract as the other `*-automation` projects. The primary interface is the Python 3.12 CLI **`x-publish`**. Publication uses browser controls and observes the response to that one Post click to identify its concrete URL.
+Read and write X from your own account: from the command line, or through a small local HTTP API.
+It drives X's own web page in [Camoufox](https://github.com/daijro/camoufox), so it needs no API key.
 
-The historical Go analytics package remains compatible at `github.com/suenot/x-automation`. Its implementation and original tests now live in [`analytics/`](analytics/README.md); the root package exports a small compatibility facade. Existing Go imports and exported types/methods continue to work. `Config.CamoufoxURL` is still an unimplemented analytics fallback; it does not configure the publisher. Analytics never writes the publication journal.
+| Command | What it does |
+|---|---|
+| `x-automation` | Direct messages: list conversations, read, send, and a local HTTP service with new-message events |
+| `x-publish` | Posts: home feed, search, a post with its replies, replying, text posts and publishing videos |
 
-## Install on macOS or Linux
+> **Know the risk.** X's rules restrict automated access. X may ask for a verification, limit the account or suspend it. Use this only for your own account and at a human pace. It is not a tool for mass outreach: an account sends at most 40 direct messages and 30 replies or text posts a day unless you change that.
+
+## Install
+
+Needs Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/). macOS or Linux.
 
 ```sh
-uv sync --locked --python 3.12
+git clone https://github.com/suenot/x-automation
+cd x-automation
+uv sync --locked
 uv run python -m camoufox fetch
-uv run x-publish --version
+uv run x-automation --version
 ```
 
-Install `ffmpeg` so `ffprobe` can inspect the uploaded snapshot. Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7, Playwright 1.60.0, and metadata-automation 0.2.0 at `994ecce4c904c9c1a7f5de9086ef2a9785c25efa`. The paired browser is official 156.0.1-beta.34. Every launch checks the release's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` can select an existing paired installation without changing the global browser cache. On macOS that installation needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
+Publishing videos also needs `ffmpeg`: `ffprobe` inspects the file.
 
-Default mode is visible Camoufox. `--headless` uses headless Camoufox on macOS and `headless="virtual"` on Linux. Primary interactive login requires a visible window. Firefox is only an authentication source; all account, composition, Post and verification operations use Camoufox. [Camoufox persistent contexts and headless mode](https://camoufox.com/python/usage/) describe supported launch options.
+Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.1.0 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
+
+The two commands keep separate browser profiles, so sign in once for each one you use.
+
+## Direct messages
+
+### Sign in
+
+```sh
+uv run x-automation login --account main
+```
+
+A browser window opens. Sign in there, then enter your chat PIN, or create one if X asks for it. X encrypts chats, and without the PIN this browser cannot read them. The window closes by itself. The password and the PIN go only to X's page.
+
+### Command line
+
+Every command prints one line of JSON to stdout; diagnostics go to stderr.
+
+```sh
+x-automation accounts
+x-automation conversations --account main --limit 20
+x-automation messages --account main --conversation 1000-2000 --limit 20 [--before MESSAGE_ID]
+x-automation send --account main --conversation 1000-2000 --request-id hello-1 --text "Hello" [--dry-run]
+x-automation status --account main --request-id hello-1
+x-automation logout --account main
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 2 | Wrong input, or a sign-in is needed |
+| 3 | Failed before anything was sent |
+| 4 | The click on Send happened, but X did not confirm it. Look at the conversation; the same request is never sent again |
+
+A `--request-id` names one message. Repeating the command returns the first result and does not send twice. `--dry-run` enters the message, checks it, clears the field and does not click Send.
+
+**Reading messages marks the conversation as read**, because X does that when a conversation is opened. Listing conversations and waiting for new messages open nothing and mark nothing.
+
+### Local service
+
+```sh
+X_AUTOMATION_TOKEN=<at least 24 characters> x-automation serve --port 8797
+```
+
+The service keeps one headless browser open per account and listens on 127.0.0.1 only. Every request needs `Authorization: Bearer <token>`.
+
+| Request | Answer |
+|---|---|
+| `GET /health` | `{status, version, core}` |
+| `GET /accounts` | `{accounts: [{account, name, handle, status, error}]}`; status is `signing_in`, `starting`, `ready`, `signed_out` or `error` |
+| `POST /accounts` | Opens a sign-in window for a new account: `202 {account, status}` |
+| `POST /accounts/{account}/login` | Opens a sign-in window for an account that was signed out |
+| `DELETE /accounts/{account}` | Deletes the session from this computer |
+| `GET /accounts/{account}/conversations?limit=20` | `{conversations: [...]}`, latest first |
+| `GET /accounts/{account}/conversations/{id}/messages?limit=20&before=MESSAGE_ID` | `{messages: [...]}`, newest first |
+| `POST /accounts/{account}/conversations/{id}/messages` | Body `{text, request_id}`; answers `{status, message, error}` |
+| `GET /events?after=CURSOR&wait=25` | Waits for new messages: `{events: [{account, conversation, message}], cursor, reset}`. `reset: true` means events may have been missed, so read the conversations again |
+
+Errors are `{error: {code, message}}`. New messages are noticed by looking at the open page, which X updates itself, so waiting costs no extra requests.
+
+[linkedin-automation](https://github.com/suenot/linkedin-automation) serves the same API for LinkedIn.
+
+### Settings
+
+| Variable | Default | |
+|---|---|---|
+| `X_AUTOMATION_STATE_DIR` | `~/.local/state/x-automation` | Browser profiles and the send journal, readable only by you |
+| `X_AUTOMATION_DAILY_SENDS` | `40` | Messages an account may send in 24 hours |
+| `X_AUTOMATION_TOKEN` | | Secret for `serve` |
+
+The journal keeps a digest of each message, not its text.
+
+### Limits
+
+Reading and sending were so far checked in the real browser against an invented page built like X's chat, not yet with a live chat.
+
+Text messages in existing conversations. Attachments are listed by kind and name; they are not downloaded or sent. Accept a message request on X before answering it. A message X cannot decrypt in this browser is shown as an attachment that says so.
+
+## Feed, search, replies and text posts
+
+These commands belong to `x-publish` and need an account bound as described in [Bind an account](#bind-an-account).
+
+```sh
+x-publish feed --account brand [--following] --limit 20
+x-publish search --account brand --query "camoufox" [--latest]
+x-publish thread --account brand --post POST_URL_OR_ID
+x-publish reply --account brand --post POST_URL_OR_ID --request-id reply-1 --text "Thanks" [--dry-run]
+x-publish post-text --account brand --request-id note-1 --text-file note.txt [--dry-run]
+x-publish capabilities --account brand
+```
+
+A read returns up to 100 items. Replies and text posts use the same journal as video posts: a request ID is sent once. The browser runs without a window; `--headed` shows it.
+
+Two backends answer these commands. `x-publish backend set --account brand browser|api` chooses one for the account, `--backend` for one call.
+
+- **`browser`** (default) uses the signed-in Camoufox profile. It has no `--cursor` and no `dm` commands: direct messages belong to `x-automation`.
+- **`api`** uses the paid X API v2 with your own OAuth 1.0a keys, and adds `dm list`, `dm read` and `dm send`. It is experimental: tested against mocks, never against the live service. `x-publish api-credentials --account brand --handle HANDLE < keys.json` stores the keys, readable only by you. Please [open an issue](https://github.com/suenot/x-automation/issues) if it fails for you.
+
+`X_PUBLISH_DAILY_WRITES` (30) limits replies, text posts and API messages a day. `X_PUBLISH_MIN_INTERVAL` (10) is the pause in seconds between two browser commands of one account.
 
 ## Bind an account
+
+`x-publish` shows its browser window by default when it signs in or publishes. `--headless` hides it (`headless="virtual"` on Linux). The first sign-in needs the window. Firefox can serve only as a source of the session; every other step uses Camoufox.
 
 X usernames contain at most 15 ASCII letters, digits or underscores. A local alias can be longer: `caribbeanawesome` is a valid alias, but its 16 characters cannot be an X username. Supply the actual X handle explicitly; the CLI never truncates, guesses or renames it. See [X username rules](https://help.x.com/en/managing-your-account/x-username-rules).
 
@@ -84,12 +194,17 @@ uv run x-publish reconcile --account brand --request-id campaign-x-001 \
 
 A URL already bound to a request cannot be replaced. Reconciliation does not prove byte identity; `--confirm-request-video` records the operator's manual comparison. Keep the journal when renewing sessions. Never use another request ID to retry an uncertain submission until the old one has been inspected.
 
-## Verification and current release scope
+## Development
 
 ```sh
 uv run pytest -q
+X_AUTOMATION_BROWSER_TESTS=1 uv run pytest -q tests/test_inbox_browser.py   # messages, in the real browser against an invented page
 go test ./...
 ```
+
+The sign-in window, send journal, HTTP service and command line of `x-automation` come from [inbox-automation](https://github.com/suenot/inbox-automation), the core shared with the packages of other networks. This repository holds what is X's own: `inbox.py` (the client) and `inbox_page.py` (the scripts that read the page).
+
+### What was verified for publishing
 
 The unit checks cover JSON/exit codes, full metadata validation, exact caption and video-byte changes, private snapshots, protected account/identity errors before Post, fingerprint conflicts, process locking, monotonic journal transitions, crash recovery, one Post, response author/media validation and Firefox scope filtering. The Go suite verifies the original analytics behavior and stable root import. An opt-in controlled Camoufox test (`XPUB_TEST_CAMOUFOX=1 uv run pytest -q tests/test_camoufox.py`, with the paired executable selected) intercepts every browser request and verifies real controls, zero-click acceptance, one causal Post response, cached outcomes, captionless video, cookie-free guest playback, protected-account rejection, obstructed Post rejection, nested/background composer isolation and existing-draft media rejection. Exact DraftJS line checks include blank lines and Unicode. It passed on macOS; it uses dummy locally served posts and never contacts X.
 
@@ -99,6 +214,9 @@ Live publication is verified for [Key West](https://x.com/CaribbeanAwsm/status/2
 
 The first Word quiz attempt remains recorded as uncertain. Repeated authenticated inspections found zero posts before Key West and exactly one Key West post afterward. After that manual inspection and the reproduced pre-click obstruction fix, an explicitly recorded recovery request published the quiz; the original journal entry was retained. This operational recovery is not an automatic retry of an uncertain ID. The CLI's cookie-free guest verification passed for both exact URLs, captions, authors and playable vertical videos (Key West 41.749 seconds; Word quiz 38.144 seconds). Linux and default browser-cache selection remain untested.
 
+## Go analytics package
+
+The Go analytics package stays importable at `github.com/suenot/x-automation`. Its implementation and tests live in [`analytics/`](analytics/README.md); the root package is a small compatibility facade. `Config.CamoufoxURL` is an unimplemented analytics fallback and does not configure the publisher. Analytics never writes the publication journal.
 
 ## License
 

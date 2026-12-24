@@ -7,9 +7,14 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 
 from .errors import PublishError
+
+
+BACKENDS = ("browser", "api")
+API_KEYS = ("consumer_key", "consumer_secret", "access_token", "access_token_secret")
 
 
 def private_dir(path: Path) -> Path:
@@ -50,6 +55,13 @@ class State:
         with self.connect() as db:
             if "display_name" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
                 db.execute("ALTER TABLE accounts ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+            if "backend" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
+                db.execute("ALTER TABLE accounts ADD COLUMN backend TEXT NOT NULL DEFAULT 'browser'")
+            request_columns = {r[1] for r in db.execute("PRAGMA table_info(requests)")}
+            if "kind" not in request_columns:
+                db.execute("ALTER TABLE requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'video'")
+            if "result" not in request_columns:
+                db.execute("ALTER TABLE requests ADD COLUMN result TEXT")
         self.db_path.chmod(0o600)
 
     @contextmanager
@@ -64,8 +76,8 @@ class State:
             db.close()
 
     @contextmanager
-    def lock(self, account: str):
-        path = private_dir(self.root / "accounts" / account_name(account)) / "profile.lock"
+    def lock(self, account: str, name: str = "profile.lock"):
+        path = private_dir(self.root / "accounts" / account_name(account)) / name
         fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             try:
@@ -95,32 +107,82 @@ class State:
                 db.execute("UPDATE accounts SET display_name=? WHERE account=?", (display_name, account))
                 return
             try:
-                db.execute("INSERT INTO accounts VALUES (?, ?, ?, ?)", (account, handle, f"https://x.com/{handle}", display_name))
+                db.execute("INSERT INTO accounts (account, handle, profile_url, display_name) VALUES (?, ?, ?, ?)", (account, handle, f"https://x.com/{handle}", display_name))
             except sqlite3.IntegrityError as exc:
                 raise PublishError("ACCOUNT_BINDING_CONFLICT", "This X profile was concurrently bound to another alias.") from exc
 
     def accounts(self):
         with self.connect() as db:
-            return [dict(r) for r in db.execute("SELECT account, handle, profile_url, display_name FROM accounts ORDER BY account")]
+            return [dict(r) for r in db.execute("SELECT account, handle, profile_url, display_name, backend FROM accounts ORDER BY account")]
+
+    def backend(self, account: str) -> str:
+        return self.account(account)["backend"]
+
+    def set_backend(self, account: str, name: str):
+        if name not in BACKENDS:
+            raise PublishError("INVALID_BACKEND", "Backend must be browser or api.")
+        self.account(account)
+        with self.connect() as db:
+            db.execute("UPDATE accounts SET backend=? WHERE account=?", (name, account))
+
+    def write_count(self, account: str, since_seconds: int = 86400) -> int:
+        """Replies, DMs and text posts that reached or crossed the send boundary in the window."""
+        with self.connect() as db:
+            row = db.execute("""SELECT COUNT(*) FROM requests WHERE account=? AND kind != 'video'
+                AND status IN ('submitting','published','uncertain') AND updated_at >= datetime('now', ?)""",
+                             (account, f"-{int(since_seconds)} seconds")).fetchone()
+        return row[0]
+
+    def pace(self, account: str, minimum: float) -> float:
+        """Seconds the caller must wait before another browser command on this account; stamps the run."""
+        stamp = private_dir(self.root / "accounts" / account_name(account)) / "last-browser-run"
+        now = time.time()
+        try:
+            last = float(stamp.read_text())
+        except (OSError, ValueError):
+            last = 0.0
+        wait = max(0.0, last + minimum - now)
+        stamp.write_text(str(now + wait))
+        stamp.chmod(0o600)
+        return wait
+
+    def api_credentials(self, account: str) -> dict:
+        path = self.root / "accounts" / account_name(account) / "api.json"
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict) or any(not isinstance(data.get(k), str) or not data[k] for k in API_KEYS):
+            raise PublishError("API_CREDENTIALS_MISSING", "No usable API credentials for this account; run api-credentials.")
+        return {k: data[k] for k in API_KEYS}
+
+    def save_api_credentials(self, account: str, data: dict):
+        if not isinstance(data, dict) or any(not isinstance(data.get(k), str) or not data[k].strip() for k in API_KEYS):
+            raise PublishError("API_CREDENTIALS_INVALID", "Credentials need non-empty " + ", ".join(API_KEYS) + ".")
+        path = private_dir(self.root / "accounts" / account_name(account)) / "api.json"
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            json.dump({k: data[k].strip() for k in API_KEYS}, stream)
+        path.chmod(0o600)
 
     def get(self, account: str, request: str):
         with self.connect() as db:
             row = db.execute("SELECT * FROM requests WHERE account=? AND request_id=?", (account, request)).fetchone()
         return dict(row) if row else None
 
-    def start(self, account: str, request: str, arguments: dict, fingerprint: str, details: dict):
+    def start(self, account: str, request: str, arguments: dict, fingerprint: str, details: dict, kind: str = "video"):
         with self.connect() as db:
             row = db.execute("SELECT * FROM requests WHERE account=? AND request_id=?", (account, request)).fetchone()
             if row and (row["arguments"] != canonical(arguments) or row["fingerprint"] != fingerprint):
                 raise PublishError("REQUEST_CONFLICT", "Request ID was already used with a different request.")
             if row and row["status"] not in {"preparing", "failed"}:
                 raise PublishError("REQUEST_FINAL", "Submitted requests cannot be restarted.", 4)
-            db.execute("""INSERT INTO requests (account, request_id, arguments, fingerprint, details, status)
-                VALUES (?, ?, ?, ?, ?, 'preparing')
+            db.execute("""INSERT INTO requests (account, request_id, arguments, fingerprint, details, status, kind)
+                VALUES (?, ?, ?, ?, ?, 'preparing', ?)
                 ON CONFLICT(account, request_id) DO UPDATE SET status='preparing', error=NULL,
-                updated_at=CURRENT_TIMESTAMP""", (account, request, canonical(arguments), fingerprint, canonical(details)))
+                updated_at=CURRENT_TIMESTAMP""", (account, request, canonical(arguments), fingerprint, canonical(details), kind))
 
-    def finish(self, account: str, request: str, status: str, error=None, post_url=None):
+    def finish(self, account: str, request: str, status: str, error=None, post_url=None, result=None):
         with self.connect() as db:
             row = db.execute("SELECT status,post_url FROM requests WHERE account=? AND request_id=?", (account, request)).fetchone()
             allowed = {"preparing": {"failed", "submitting"}, "submitting": {"uncertain", "published"},
@@ -129,8 +191,9 @@ class State:
                 raise PublishError("INVALID_TRANSITION", "Invalid journal status transition.", 3)
             if row["post_url"] and row["post_url"] != post_url:
                 raise PublishError("REQUEST_POST_CONFLICT", "This request already identifies another post URL.")
-            db.execute("""UPDATE requests SET status=?, error=?, post_url=?, updated_at=CURRENT_TIMESTAMP
-                WHERE account=? AND request_id=?""", (status, canonical(error) if error else None, post_url, account, request))
+            db.execute("""UPDATE requests SET status=?, error=?, post_url=?, result=COALESCE(?, result), updated_at=CURRENT_TIMESTAMP
+                WHERE account=? AND request_id=?""", (status, canonical(error) if error else None, post_url,
+                                                     canonical(result) if result is not None else None, account, request))
 
     def recover(self, row: dict):
         if row["status"] == "submitting":
