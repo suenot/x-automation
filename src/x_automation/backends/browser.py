@@ -16,18 +16,16 @@ from ..browser import browser_session, composer_text, one, verify_account
 from ..errors import PublishError
 from ..models import Page
 from .base import Backend
-from .browser_parse import parse_dm_conversation, parse_dm_inbox, parse_tweets
+from .browser_parse import parse_tweets
 
 MAX_ROUNDS = 30
+MESSAGES_ELSEWHERE = "X shows direct messages only in its chat page; read and send them with the x-automation command."
 PATTERNS = {
     "home": re.compile(r"/graphql/[^/]+/HomeTimeline(?:\?|$)"),
     "following": re.compile(r"/graphql/[^/]+/HomeLatestTimeline(?:\?|$)"),
     "search": re.compile(r"/graphql/[^/]+/SearchTimeline(?:\?|$)"),
     "detail": re.compile(r"/graphql/[^/]+/TweetDetail(?:\?|$)"),
-    "inbox": re.compile(r"/i/api/1\.1/dm/inbox_initial_state\.json"),
-    "conversation": re.compile(r"/i/api/1\.1/dm/(?:conversation/[^/?]+\.json|inbox_initial_state\.json)"),
     "create": re.compile(r"/graphql/[^/]+/CreateTweet(?:\?|$)"),
-    "dm_send": re.compile(r"/i/api/1\.1/dm/new2?\.json|/graphql/[^/]+/useSendMessageMutation"),
 }
 
 
@@ -61,21 +59,6 @@ def merge(lists) -> list:
                 seen.add(item["id"])
                 merged.append(item)
     return merged
-
-
-def sent_message(payload) -> dict:
-    """Message and conversation id from the app's response to a sent direct message, when it carries them."""
-    stack = [payload]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            data = node.get("message_data")
-            if isinstance(data, dict) and (data.get("id") or node.get("id")):
-                return {"id": str(data.get("id") or node["id"]), "conversation_id": node.get("conversation_id")}
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
-    return {"id": None, "conversation_id": None}
 
 
 async def field_text(editor) -> str:
@@ -175,45 +158,6 @@ class BrowserBackend(Backend):
             raise PublishError("POST_NOT_FOUND", "The post was not found or is not visible.")
         return Page(items[focal:][:limit], None)
 
-    async def _dm_blocker(self, page):
-        if re.search(r"passcode|/i/chat/pin", page.url, re.I) or await page.get_by_text(re.compile(r"passcode", re.I)).count():
-            return PublishError("DM_PASSCODE_REQUIRED", "X asks for a chat passcode; enter it once in a visible browser window.", 3)
-        return PublishError("DM_UNSUPPORTED", "No readable direct message response; the account may use encrypted chat.", 3)
-
-    async def dm_list(self, *, limit):
-        async with self._session() as context:
-            page = await context.new_page()
-            try:
-                capture = Capture(page, PATTERNS["inbox"])
-                await page.goto("https://x.com/messages", wait_until="domcontentloaded")
-                await page.wait_for_timeout(self.rng.randint(2500, 4000))
-                await capture.flush()
-                if not capture.payloads:
-                    raise await self._dm_blocker(page)
-                return Page(merge(parse_dm_inbox(p) for p in capture.payloads)[:limit], None)
-            finally:
-                await page.close()
-
-    async def dm_read(self, *, conversation, limit, cursor):
-        self._no_cursor(cursor)
-        if not re.fullmatch(r"[0-9-]{1,60}", conversation):
-            raise PublishError("INVALID_ARGUMENTS", "Conversation id must be digits, optionally joined by a dash.")
-        async with self._session() as context:
-            page = await context.new_page()
-            try:
-                capture = Capture(page, PATTERNS["conversation"])
-                await page.goto(f"https://x.com/messages/{conversation}", wait_until="domcontentloaded")
-                await page.wait_for_timeout(self.rng.randint(2500, 4000))
-                await capture.flush()
-                if not capture.payloads:
-                    raise await self._dm_blocker(page)
-                viewport = page.viewport_size or {"width": 1280, "height": 800}
-                await page.mouse.move(viewport["width"] * 0.7, viewport["height"] * 0.5)
-                parse = lambda p: parse_dm_conversation(p) if "conversation_timeline" in p else []
-                return Page(await self._gather(page, capture, parse, limit, delta=-800), None)
-            finally:
-                await page.close()
-
     async def _send(self, page, button, editor, text, before_send, dry_run, pattern, label):
         """Type, verify the field, then one native click whose response is observed."""
         await human.click(page, editor)
@@ -276,39 +220,17 @@ class BrowserBackend(Backend):
             raise PublishError("POST_UNCONFIRMED", "X's response does not show the new post.", 4)
         return {"id": created[0]["id"], "url": created[0]["url"]}
 
-    async def dm_send(self, *, to, text, before_send, dry_run):
-        kind, value = to
-        async with self._session() as context:
-            page = await context.new_page()
-            try:
-                if kind == "id":
-                    await page.goto(f"https://x.com/messages/compose?recipient_id={value}", wait_until="domcontentloaded")
-                else:
-                    await page.goto(f"https://x.com/{value}", wait_until="domcontentloaded")
-                    opener = await one(page.locator('[data-testid="sendDMFromProfile"]'), "message button on the profile")
-                    await opener.wait_for(state="visible", timeout=30000)
-                    await human.click(page, opener)
-                field = page.locator('[data-testid="dmComposerTextInput"]')
-                try:
-                    await field.first.wait_for(state="visible", timeout=30000)
-                except Exception:
-                    raise await self._dm_blocker(page) from None
-                editor = await one(field, "message field")
-                button = await one(page.locator('[data-testid="dmComposerSendButton"]'), "message send button")
-                payload = await self._send(page, button, editor, text, before_send, dry_run, PATTERNS["dm_send"], "message")
-            finally:
-                await page.close()
-        if payload is None:
-            return {"dry_run": True, "checked": "message field accepted the text"}
-        return sent_message(payload)
+    async def _no_messages(self, **_):
+        raise PublishError("BACKEND_UNSUPPORTED", MESSAGES_ELSEWHERE)
+
+    dm_list = dm_read = dm_send = _no_messages
 
     def capabilities(self) -> dict:
         note = "reads the web app's own responses"
-        dm = "unverified against encrypted chats; may report DM_PASSCODE_REQUIRED or DM_UNSUPPORTED"
+        dm = {"supported": False, "note": MESSAGES_ELSEWHERE}
         return {"feed": {"supported": True, "note": note + "; --following selects the Following tab"},
                 "search": {"supported": True, "note": note},
                 "thread": {"supported": True, "note": note + "; the post and the replies X loads"},
-                "dm list": {"supported": True, "note": dm}, "dm read": {"supported": True, "note": dm},
+                "dm list": dm, "dm read": dm, "dm send": dm,
                 "reply": {"supported": True, "note": "through the page, one click"},
-                "dm send": {"supported": True, "note": dm},
                 "post-text": {"supported": True, "note": "through the composer, one click"}}

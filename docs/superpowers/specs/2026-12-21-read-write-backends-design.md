@@ -1,6 +1,8 @@
 # x-automation 0.2.0: read and write X through two backends
 
-Date: 2026-12-21. Status: draft, waiting for the owner's approval.
+Date: 2026-12-21. Status: built and released in 0.2.0.
+
+One change since: X now serves direct messages only in its encrypted chat page, whose requests carry no readable text. The `browser` backend therefore has no `dm` commands; `x-automation` (`src/x_automation/inbox.py`) reads and sends messages through that page with the core shared by the inbox packages. The `api` backend keeps `dm`.
 
 ## Intent
 

@@ -305,6 +305,17 @@ async def type_segments(page, text, rng=random):
             await page.wait_for_timeout(rng.randint(180, 520))
 
 
+async def enter_message(page, locator, text, rng=random):
+    """Put a message into a chat field in one piece, line breaks included.
+
+    A chat field sends on Enter, so no key is pressed here at all. The clipboard
+    stays out of it too: it is global, and a message is private.
+    """
+    await click(page, locator, rng)
+    await settle(page, rng)
+    await page.keyboard.insert_text(text)
+
+
 async def enter_text(page, locator, text, rng=random, read_back=None, allow_clipboard=True):
     """Put text into a control the way a person would, and say which way that was.
 

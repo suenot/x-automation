@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+### Added
+
+- `x-automation`: direct messages of your own account from the command line (`login`, `accounts`, `conversations`, `messages`, `send`, `status`, `logout`) and through a local HTTP service with new-message events (`serve`). It reads the chat page X itself decrypts, sends with one click, and never repeats a send whose result is unknown. The commands and the API are the same as in linkedin-automation; both use the inbox-automation core.
+- `x-publish` reads the home feed, searches posts, and shows a post with its replies (`feed`, `search`, `thread`), and writes replies and text posts (`reply`, `post-text`) with the journal that already protects video posts.
+- Two backends for these commands: the signed-in browser profile, or the paid X API with your own keys (`backend`, `api-credentials`, `capabilities`). The API backend, which also has `dm list`, `dm read` and `dm send`, is experimental and was tested only against mocks.
+
 ### Fixed
 
 - Type the caption at a pace a hand produces. `press_sequentially(delay=5)` left the same 5 ms between every keystroke, and the Unicode runs went in through `execCommand("insertText")`, which puts text in with no keystroke at all. The composer text is still compared with the request before the upload, so input that does not land fails there.

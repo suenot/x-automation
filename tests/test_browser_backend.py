@@ -3,10 +3,10 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from x_automation.backends import browser as module
-from x_automation.backends.browser import BrowserBackend, sent_message
+from x_automation.backends.browser import BrowserBackend
 from x_automation.errors import PublishError
 from x_automation.state import State
-from test_browser_parse import message, tweet, wrap, USERS
+from test_browser_parse import tweet, wrap
 
 
 class Resp:
@@ -28,19 +28,16 @@ class Mouse:
         pass
 
 
-class Text:
-    def __init__(self, found):
-        self.found = found
-
+class Nothing:
     async def count(self):
-        return 1 if self.found else 0
+        return 0
 
 
 class Page:
     viewport_size = {"width": 1000, "height": 800}
 
-    def __init__(self, script, passcode=False):
-        self.script, self.handlers, self.url, self.mouse, self.passcode, self.closed = script, [], "", Mouse(self), passcode, False
+    def __init__(self, script):
+        self.script, self.handlers, self.url, self.mouse, self.closed = script, [], "", Mouse(self), False
 
     def on(self, event, handler):
         self.handlers.append(handler)
@@ -58,7 +55,7 @@ class Page:
         pass
 
     def get_by_text(self, pattern):
-        return Text(self.passcode and "passcode" in pattern.pattern)
+        return Nothing()
 
     async def close(self):
         self.closed = True
@@ -143,35 +140,15 @@ async def test_thread_drops_ancestors_and_puts_post_first(state, monkeypatch):
     assert error.value.code == "POST_NOT_FOUND"
 
 
-INBOX = "https://x.com/i/api/1.1/dm/inbox_initial_state.json"
-CONVERSATION = "https://x.com/i/api/1.1/dm/conversation/1-2.json"
-
-
 @pytest.mark.asyncio
-async def test_dm_list_and_read(state, monkeypatch):
-    inbox = {"inbox_initial_state": {"users": USERS, "conversations": {"c1": {"conversation_id": "c1", "sort_timestamp": "1", "participants": []}},
-                                     "entries": [message("m1", "1000", "hi", "7")]}}
-    result = await backend(state, Page(lambda a, u: [(INBOX, inbox)] if a == "goto" else []), monkeypatch).dm_list(limit=10)
-    assert result.items[0]["id"] == "c1"
-    convo = {"conversation_timeline": {"users": USERS, "entries": [message("m1", "1000", "a", "7"), message("m2", "2000", "b", "8")]}}
-    result = await backend(state, Page(lambda a, u: [(CONVERSATION, convo)] if a == "goto" else []), monkeypatch).dm_read(conversation="1-2", limit=10, cursor=None)
-    assert [m["id"] for m in result.items] == ["m2", "m1"]
-    with pytest.raises(PublishError):
-        await backend(state, Page(lambda *_: []), monkeypatch).dm_read(conversation="bad/id", limit=5, cursor=None)
-
-
-@pytest.mark.parametrize("passcode, code", [(True, "DM_PASSCODE_REQUIRED"), (False, "DM_UNSUPPORTED")])
-@pytest.mark.asyncio
-async def test_dm_without_response_explains_why(state, monkeypatch, passcode, code):
-    with pytest.raises(PublishError) as error:
-        await backend(state, Page(lambda *_: [], passcode=passcode), monkeypatch).dm_list(limit=5)
-    assert error.value.code == code
-
-
-def test_sent_message_finds_ids():
-    payload = {"entries": [{"message": {"id": "9", "conversation_id": "1-2", "message_data": {"id": "9", "text": "x"}}}]}
-    assert sent_message(payload) == {"id": "9", "conversation_id": "1-2"}
-    assert sent_message({"data": {"ok": True}}) == {"id": None, "conversation_id": None}
+async def test_direct_messages_point_to_their_own_command(state, monkeypatch):
+    refused = backend(state, Page(lambda *_: []), monkeypatch)
+    for call in (refused.dm_list(limit=5), refused.dm_read(conversation="1-2", limit=5, cursor=None),
+                 refused.dm_send(to=("id", "2"), text="x", before_send=None, dry_run=False)):
+        with pytest.raises(PublishError) as error:
+            await call
+        assert error.value.code == "BACKEND_UNSUPPORTED" and "x-automation" in error.value.message
+    assert not refused.capabilities()["dm list"]["supported"] and refused.capabilities()["feed"]["supported"]
 
 
 @pytest.mark.asyncio

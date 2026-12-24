@@ -1,6 +1,6 @@
 import pytest
 
-from x_automation.backends.browser_parse import parse_dm_conversation, parse_dm_inbox, parse_tweets
+from x_automation.backends.browser_parse import parse_tweets
 from x_automation.errors import PublishError
 
 
@@ -66,34 +66,3 @@ def test_missing_required_fields_raise_ui_changed(break_it):
 
 def test_no_tweets_is_an_empty_list():
     assert parse_tweets({"data": {}}) == []
-
-
-def message(id_, time, text, sender, conversation="c1"):
-    return {"message": {"id": id_, "time": time, "conversation_id": conversation,
-                        "message_data": {"id": id_, "time": time, "text": text, "sender_id": sender}}}
-
-
-USERS = {"7": {"id_str": "7", "screen_name": "bob", "name": "Bob"}, "8": {"id_str": "8", "screen_name": "amy", "name": "Amy"}}
-
-
-def test_dm_inbox_lists_conversations_with_last_message():
-    payload = {"inbox_initial_state": {"users": USERS, "conversations": {
-        "c1": {"conversation_id": "c1", "sort_timestamp": "2000", "participants": [{"user_id": "7"}, {"user_id": "8"}]},
-        "c2": {"conversation_id": "c2", "sort_timestamp": "3000", "participants": [{"user_id": "8"}]}},
-        "entries": [message("m1", "1000", "old", "7"), message("m2", "1500", "new", "8")]}}
-    result = parse_dm_inbox(payload)
-    assert [c["id"] for c in result] == ["c2", "c1"]
-    assert result[1]["last_message"] == {"id": "m2", "sender": {"id": "8", "handle": "amy"}, "text": "new", "created_at": "1970-01-01T00:00:01Z"}
-    assert result[0]["last_message"] is None and result[1]["participants"][0]["handle"] == "bob" and result[1]["encrypted"] is False
-
-
-def test_dm_conversation_is_newest_first():
-    payload = {"conversation_timeline": {"users": USERS, "entries": [message("m1", "1000", "a", "7"), message("m2", "5000", "b", "8")]}}
-    assert [m["id"] for m in parse_dm_conversation(payload)] == ["m2", "m1"]
-
-
-@pytest.mark.parametrize("parser, payload", [(parse_dm_inbox, {}), (parse_dm_inbox, {"inbox_initial_state": {}}), (parse_dm_conversation, {"x": 1})])
-def test_dm_unknown_shape_raises_ui_changed(parser, payload):
-    with pytest.raises(PublishError) as error:
-        parser(payload)
-    assert error.value.code == "UI_CHANGED"
