@@ -1,4 +1,4 @@
-"""Direct messages of one signed-in account, through X's own chat page.
+"""Direct messages of one signed-in account, through X's own chat page. Its posts are in posting.py.
 
 The client reads the conversations and messages the page has decrypted, and sends through the page's composer with one
 click on Send. X marks a conversation as read when it is opened, so new messages are taken from the list alone.
@@ -10,7 +10,7 @@ from functools import partial
 import json
 import re
 import time
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
 from inbox_automation import Client, InboxError, Network, before_time, page_size
 from inbox_automation.browser import one
@@ -18,30 +18,16 @@ from inbox_automation.cli import main as run
 from inbox_automation.client import PAGE
 from playwright.async_api import Error as BrowserError
 
-from . import human
+from . import human, posting
 from . import inbox_page as page_
+from .session import ORIGIN, blocked, owner
 
-ORIGIN = "https://x.com"
 CHAT = ORIGIN + "/i/chat"
-SIGNED_OUT = re.compile(r"^/(login|logout|i/flow/|i/jf/|$)")
-CHALLENGE = re.compile(r"^/account/")
-PIN = re.compile(r"^/i/chat/pin(/|$)")
 CONVERSATION_ID = re.compile(r"\d{1,20}-\d{1,20}|g\d{1,20}")
 X_EPOCH = 1288834974657
 KINDS = {"Image": "image", "Gif": "gif", "GifAsVideo": "gif", "Video": "video", "Audio": "audio", "File": "file", "": "shared",
          "PHOTOS": "image", "GIFS": "gif", "VIDEOS": "video"}
 READING = 90   # seconds one page of older messages may take
-
-
-def blocked(url: str) -> InboxError | None:
-    path = urlparse(url).path or "/"
-    if PIN.search(path):
-        return InboxError("CHALLENGE", "X asks for the chat PIN; run login again and enter it in the window.")
-    if CHALLENGE.search(path):
-        return InboxError("CHALLENGE", "X asks for a verification; run login again and pass it in the window.")
-    if SIGNED_OUT.search(path):
-        return InboxError("SIGNED_OUT", "X ended this session; run login again.")
-    return None
 
 
 def conversation_id(value: str) -> str:
@@ -116,11 +102,7 @@ class X(Client):
         self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
         await self._goto(CHAT)
         await self._ready()
-        cookie = next((c["value"] for c in await self.context.cookies(ORIGIN) if c["name"] == "twid"), "")
-        owner = re.search(r"u=(\d+)", unquote(cookie))
-        if not owner:
-            raise InboxError("SIGNED_OUT", "X ended this session; run login again.")
-        self.me = owner.group(1)
+        self.me = await owner(self.context)
         named = next((r["me"] for r in await self._rows() if r["me"] and r["me"]["id"] == self.me), None)
         if named:
             self.handle, self.name = named["handle"], named["name"]
@@ -173,6 +155,9 @@ class X(Client):
             return await self._send(conversation, text, before_send)
         finally:
             await self._leave()
+
+    async def publish(self, post, before_send) -> str | None:
+        return await posting.publish(self.context, self.me, post, before_send)
 
     async def _send(self, conversation, text, before_send):
         field = self.page.locator(page_.FIELD)
@@ -353,5 +338,5 @@ async def signed_in(context) -> bool:
         return False
 
 
-NETWORK = Network(id="x", title="X", login_url=CHAT, signed_in=signed_in, client=X, port=8797)
+NETWORK = Network(id="x", title="X", login_url=CHAT, signed_in=signed_in, client=X, port=8797, publishing=posting.PUBLISHING)
 main = partial(run, NETWORK)

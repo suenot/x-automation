@@ -76,6 +76,7 @@ PASTE_READ_MS = 400              # let the browser read the clipboard before res
 TYPED_LIMIT = 120
 
 PASTE_KEY = "Meta+V" if sys.platform == "darwin" else "Control+V"
+END_KEY = "Meta+ArrowDown" if sys.platform == "darwin" else "Control+End"
 _CLIPBOARD = {"darwin": (["pbcopy"], ["pbpaste"]),
               "linux": (["wl-copy"], ["wl-paste", "--no-newline"])}
 
@@ -314,6 +315,26 @@ async def enter_message(page, locator, text, rng=random):
     await click(page, locator, rng)
     await settle(page, rng)
     await page.keyboard.insert_text(text)
+
+
+async def enter_post(page, locator, text, rng=random):
+    """Put a post into an editor without the clipboard: a service works in the background, and the clipboard belongs to the person.
+
+    What a person types from memory is typed. The rest goes in line by line, with Enter between the lines.
+    X's editor leaves the caret before an inserted line, so the caret is moved to the end first.
+    """
+    await click(page, locator, rng)
+    await settle(page, rng)
+    if would_type(text):
+        return await type_text(page, text, rng)
+    for number, line in enumerate(text.split("\n")):
+        if number:
+            await page.keyboard.press(END_KEY)
+            await page.wait_for_timeout(rng.randint(120, 320))
+            await page.keyboard.press("Enter")
+        if line:
+            await page.keyboard.insert_text(line)
+        await page.wait_for_timeout(rng.randint(180, 520))
 
 
 async def enter_text(page, locator, text, rng=random, read_back=None, allow_clipboard=True):
