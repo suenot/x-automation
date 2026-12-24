@@ -95,7 +95,7 @@ The service keeps one headless browser open per account and listens on 127.0.0.1
 | `GET /accounts/{account}/conversations/{id}/messages?limit=20&before=MESSAGE_ID` | `{messages: [...]}`, newest first |
 | `POST /accounts/{account}/conversations/{id}/messages` | Body `{text, request_id}`; answers `{status, message, error}` |
 | `GET /publishing` | What a post may hold: `{publishing: {kinds, max_text, audiences, ai_label, daily_posts}}` |
-| `POST /accounts/{account}/posts` | `multipart/form-data` with `request_id`, `text` and files in `media`: `202` with the post while it is being published |
+| `POST /accounts/{account}/posts` | Multipart body: first the part `post` with JSON `{request_id, text}`, then every file as a part `media`. `202` with the post while it is being published |
 | `GET /accounts/{account}/posts?limit=20` | `{posts: [...]}`, latest first |
 | `GET /accounts/{account}/posts/{request_id}` | `{request_id, status, kind, text, audience, url, error, updated_at}` |
 | `GET /events?after=CURSOR&wait=25` | Waits for new messages: `{events: [{account, conversation, message}], cursor, reset}`. `reset: true` means events may have been missed, so read the conversations again |
