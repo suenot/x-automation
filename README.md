@@ -43,12 +43,12 @@ A browser window opens. Sign in there, then enter your chat PIN, or create one i
 Every command prints one line of JSON to stdout; diagnostics go to stderr.
 
 ```sh
-x-automation accounts
-x-automation conversations --account main --limit 20
-x-automation messages --account main --conversation 1000-2000 --limit 20 [--before MESSAGE_ID]
-x-automation send --account main --conversation 1000-2000 --request-id hello-1 --text "Hello" [--dry-run]
-x-automation status --account main --request-id hello-1
-x-automation logout --account main
+uv run x-automation accounts
+uv run x-automation conversations --account main --limit 20
+uv run x-automation messages --account main --conversation 1000-2000 --limit 20 [--before MESSAGE_ID]
+uv run x-automation send --account main --conversation 1000-2000 --request-id hello-1 --text "Hello" [--dry-run]
+uv run x-automation status --account main --request-id hello-1
+uv run x-automation logout --account main
 ```
 
 | Exit code | Meaning |
@@ -58,14 +58,14 @@ x-automation logout --account main
 | 3 | Failed before anything was sent |
 | 4 | The click on Send happened, but X did not confirm it. Look at the conversation; the same request is never sent again |
 
-A `--request-id` names one message. Repeating the command returns the first result and does not send twice. `--dry-run` enters the message, checks it, clears the field and does not click Send.
+A `--request-id` names one message. Once the message has left, repeating the command returns the first result and does not send twice; a request that failed before that (exit code 3) is tried again. `--dry-run` enters the message, checks it, clears the field and does not click Send.
 
 **Reading messages marks the conversation as read**, because X does that when a conversation is opened. Listing conversations and waiting for new messages open nothing and mark nothing.
 
 ### Local service
 
 ```sh
-X_AUTOMATION_TOKEN=<at least 24 characters> x-automation serve --port 8797
+X_AUTOMATION_TOKEN=<at least 24 characters> uv run x-automation serve --port 8797
 ```
 
 The service keeps one headless browser open per account and listens on 127.0.0.1 only. Every request needs `Authorization: Bearer <token>`.
