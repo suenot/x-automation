@@ -24,7 +24,7 @@ uv run x-automation --version
 
 Publishing videos also needs `ffmpeg`: `ffprobe` inspects the file.
 
-Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.3.3 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
+Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.3.4 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
 
 The two commands keep separate browser profiles, so sign in once for each one you use.
 
@@ -56,7 +56,7 @@ uv run x-automation logout --account main
 | 0 | Done |
 | 2 | Wrong input, or a sign-in is needed |
 | 3 | Failed before anything was sent |
-| 4 | The click on Send happened, but X did not confirm it. Look at the conversation; the same request is never sent again |
+| 4 | The click on Send happened, but X did not confirm it or the result could not be saved. Look at the conversation; the same request is never sent again |
 
 `messages --before MESSAGE_ID` reads the messages before that one.
 

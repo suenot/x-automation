@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-25
+
+### Fixed
+
+- One conversation that cannot be read no longer drops the events of all those after it. The service opens the mailbox again and repeats the read; if it fails again, only the newest message of that conversation is reported.
+
+### Changed
+
+- The shared core is inbox-automation 0.3.4.
+
 ## [0.2.2] - 2026-12-24
 
 ### Fixed
