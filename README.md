@@ -24,7 +24,7 @@ uv run x-automation --version
 
 Publishing videos also needs `ffmpeg`: `ffprobe` inspects the file.
 
-Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.1.0 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
+Dependencies are pinned in `pyproject.toml` and `uv.lock`: Camoufox 0.5.7 with its paired browser 156.0.1-beta.34, Playwright 1.60.0, [inbox-automation](https://github.com/suenot/inbox-automation) 0.3.0 and metadata-automation 0.2.0. Every launch checks the browser's `version.json`. `CAMOUFOX_EXECUTABLE_PATH` selects an existing paired installation; on macOS it needs `application.ini` beside the executable, linked from `../Resources/application.ini`.
 
 The two commands keep separate browser profiles, so sign in once for each one you use.
 
@@ -45,8 +45,8 @@ Every command prints one line of JSON to stdout; diagnostics go to stderr.
 ```sh
 uv run x-automation accounts
 uv run x-automation conversations --account main --limit 20
-uv run x-automation messages --account main --conversation 1000-2000 --limit 20 [--before MESSAGE_ID]
-uv run x-automation send --account main --conversation 1000-2000 --request-id hello-1 --text "Hello" [--dry-run]
+uv run x-automation messages --account main --conversation 1000-2000 --limit 20
+uv run x-automation send --account main --conversation 1000-2000 --request-id hello-1 --text "Hello"
 uv run x-automation status --account main --request-id hello-1
 uv run x-automation logout --account main
 ```
@@ -58,14 +58,17 @@ uv run x-automation logout --account main
 | 3 | Failed before anything was sent |
 | 4 | The click on Send happened, but X did not confirm it. Look at the conversation; the same request is never sent again |
 
-A `--request-id` names one message. Once the message has left, repeating the command returns the first result and does not send twice; a request that failed before that (exit code 3) is tried again. `--dry-run` enters the message, checks it, clears the field and does not click Send.
+`messages --before MESSAGE_ID` reads the messages before that one.
+
+A `--request-id` names one message. Once the message has left, repeating the command returns the first result and does not send twice; a request that failed before that (exit code 3) is tried again. `send --dry-run` enters the message, checks it, clears the field and does not click Send.
 
 **Reading messages marks the conversation as read**, because X does that when a conversation is opened. Listing conversations and waiting for new messages open nothing and mark nothing.
 
 ### Local service
 
 ```sh
-X_AUTOMATION_TOKEN=<at least 24 characters> uv run x-automation serve --port 8797
+export X_AUTOMATION_TOKEN="$(openssl rand -hex 24)"
+uv run x-automation serve --port 8797
 ```
 
 The service keeps one headless browser open per account and listens on 127.0.0.1 only. Every request needs `Authorization: Bearer <token>`.
