@@ -113,7 +113,7 @@ Errors are `{error: {code, message}}`. New messages are noticed by looking at th
 | `X_AUTOMATION_DAILY_POSTS` | `5` | Posts an account may publish in 24 hours |
 | `X_AUTOMATION_TOKEN` | | Secret for `serve` |
 
-The journal keeps a digest of each message, not its text. Of a post it keeps the text, because it is public; the uploaded files are removed after the publish.
+The journal keeps a digest of each message, not its text. Of a post it keeps the first 280 characters of the text, because it is public, and answers with them as `text`; the uploaded files are removed after the publish.
 
 ### Limits
 
