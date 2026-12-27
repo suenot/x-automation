@@ -121,6 +121,8 @@ Reading and sending were so far checked in the real browser against an invented 
 
 Posts were checked on the live site up to the Post button: a short text, several lines, one photo, two photos and a video. The click itself was checked against an invented page only.
 
+What was not checked live still needs people with real accounts: [testers wanted](https://github.com/suenot/x-automation/issues/13).
+
 Text messages in existing conversations. Attachments are listed by kind and name; they are not downloaded or sent. Accept a message request on X before answering it. A message X cannot decrypt in this browser is shown as an attachment that says so.
 
 ## Feed, search, replies and text posts
